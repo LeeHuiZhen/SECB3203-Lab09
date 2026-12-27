@@ -21,21 +21,21 @@ def validate_table(df: pd.DataFrame) -> list[str]:
             issues.append(f"missing column: {col}")
     if issues:
         return issues
-    
+
     ids = df["sample"].astype("string").str.strip().str.upper()
     dupes = sorted(ids[ids.duplicated()].unique())
     if dupes:
         issues.append(f"duplicate sample ids: {', '.join(dupes)}")
-    
+
     for gene in _gene_columns(df):
         numeric = pd.to_numeric(df[gene], errors="coerce")
-        missing = int(numeric.isna().sum())
-        if missing:
-            issues.append(f"{gene}: {missing} missing values")
         negative = int((numeric < 0).sum())
         if negative:
             issues.append(f"{gene}: {negative} negative values")
-    
+        missing = int(numeric.isna().sum())
+        if missing:
+            issues.append(f"{gene}: {missing} missing values")
+
     raw = df["condition"].astype("string")
     norm = raw.str.strip().str.lower()
     untidy = int((raw != norm).sum())
@@ -57,17 +57,13 @@ def clean_expression(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
     """
     out = df.copy()
     log = {"rows_in": len(out)}
-    out["sample"] = (
-        out["sample"].astype("string").str.strip().str.upper()
-    )
-    out["condition"] = (
-        out["condition"].astype("string").str.strip().str.lower()
-    )
+    out["sample"] = out["sample"].astype("string").str.strip().str.upper()
+    out["condition"] = out["condition"].astype("string").str.strip().str.lower()
 
     genes = _gene_columns(out)
     for gene in genes:
         out[gene] = pd.to_numeric(out[gene], errors="coerce")
-        
+
     out["_missing"] = out[genes].isna().sum(axis=1)
     out["_order"] = range(len(out))
     before = len(out)
@@ -76,16 +72,14 @@ def clean_expression(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
         .drop_duplicates("sample", keep="first")
     )
     log["duplicates_removed"] = before - len(out)
- 
-    bad = (out[genes] < 0).any(axis=1) | ~out["condition"].isin(
-        VALID_CONDITIONS
-    )
+
+    bad = (out[genes] < 0).any(axis=1) | ~out["condition"].isin(VALID_CONDITIONS)
     log["invalid_removed"] = int(bad.sum())
-    out = out.loc[~bad]
- 
+    out = out.loc[~bad].copy()
+
     log["missing_filled"] = int(out[genes].isna().sum().sum())
     out[genes] = out[genes].fillna(out[genes].median())
- 
+
     out = (
         out.sort_values("_order")
         .drop(columns=["_missing", "_order"])
@@ -94,10 +88,14 @@ def clean_expression(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
     log["rows_out"] = len(out)
     return out, {
         k: log[k]
-        for k in ("rows_in", "rows_out", "duplicates_removed",
-                  "invalid_removed", "missing_filled")
+        for k in (
+            "rows_in",
+            "rows_out",
+            "duplicates_removed",
+            "invalid_removed",
+            "missing_filled",
+        )
     }
-
 
 
 def merge_metadata(expr: pd.DataFrame, meta: pd.DataFrame) -> pd.DataFrame:
@@ -109,10 +107,7 @@ def merge_metadata(expr: pd.DataFrame, meta: pd.DataFrame) -> pd.DataFrame:
     missing = set(expr["sample"]) - set(meta["sample"])
     if missing:
         raise ValueError(f"samples without metadata: {sorted(missing)}")
-    return expr.merge(
-        meta, on="sample", how="left", validate="one_to_one"
-    )
-
+    return expr.merge(meta, on="sample", how="left", validate="one_to_one")
 
 
 def group_summary(df: pd.DataFrame, by: str, cols: list[str]) -> pd.DataFrame:
@@ -122,8 +117,9 @@ def group_summary(df: pd.DataFrame, by: str, cols: list[str]) -> pd.DataFrame:
     return agg.reset_index()
 
 
-
-def to_long(df: pd.DataFrame, id_cols: list[str], value_name: str = "expression") -> pd.DataFrame:
+def to_long(
+    df: pd.DataFrame, id_cols: list[str], value_name: str = "expression"
+) -> pd.DataFrame:
     """Wide gene columns to a long table with columns gene and value_name."""
     return df.melt(
         id_vars=id_cols,
